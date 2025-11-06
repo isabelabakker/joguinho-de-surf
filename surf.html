@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo de Surf</title>
+    
+    <!-- Carrega o Tailwind CSS para estilos rápidos -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Carrega a fonte minimalista 'Inter' -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    
+    <style>
+        /* Aplica a nova fonte e um fundo temático */
+        body {
+            font-family: 'Inter', sans-serif; /* Fonte minimalista */
+            background: linear-gradient(to bottom, #87CEEB, #1E90FF); /* Gradiente de céu/água */
+        }
+        
+        /* Estiliza o canvas com um gradiente de água */
+        canvas {
+            background: linear-gradient(to bottom, #00bfff, #0000cd);
+            display: block;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen text-white p-4">
+
+    <h1 class="text-6xl font-bold text-yellow-300 drop-shadow-lg mb-4">
+        A Onda Perfeita
+    </h1>
+
+    <!-- Contêiner do Jogo -->
+    <div class="relative rounded-2xl shadow-2xl overflow-hidden border-4 border-white">
+        
+        <!-- <<< O CANVAS ESTÁ AQUI. É apenas uma "tela" vazia. O JS desenha nele. -->
+        <canvas id="gameCanvas" width="800" height="400"></canvas>
+        
+        <!-- UI: Pontuação -->
+        <div id="scoreDisplay" class="absolute top-4 left-4 text-4xl font-bold text-white drop-shadow-md">
+            Pontos: 0
+        </div>
+        
+        <!-- UI: Tela de Game Over -->
+        <div id="gameOverScreen" class="absolute inset-0 bg-black bg-opacity-70 flex flex-col items-center justify-center hidden">
+            <h2 class="text-6xl text-red-500">Wipe Out!</h2>
+            <p class="text-3xl mt-2">Pontuação Final: <span id="finalScore">0</span></p>
+            <button id="restartButton" class="mt-8 px-8 py-4 bg-yellow-400 text-gray-900 text-2xl rounded-full shadow-lg hover:bg-yellow-300 transition-transform hover:scale-105">
+                Surfar Novamente
+            </button>
+        </div>
+        
+        <!-- UI: Tela Inicial -->
+        <div id="startScreen" class="absolute inset-0 bg-black bg-opacity-60 flex flex-col items-center justify-center">
+            <h2 class="text-6xl text-yellow-300">Prepare-se!</h2>
+            <button id="startButton" class="mt-8 px-8 py-4 bg-green-500 text-white text-2xl rounded-full shadow-lg hover:bg-green-400 transition-transform hover:scale-105" disabled>
+                Carregando...
+            </button>
+        </div>
+    </div>
+
+    <!-- Instruções -->
+    <p class="mt-4 text-2xl text-yellow-100 drop-shadow">
+        Use as setas ⬆️ e ⬇️ para desviar dos obstáculos e ficar na onda!
+    </p>
+
+    <script>
+        // --- Seleção de Elementos ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startButton = document.getElementById('startButton');
+        const restartButton = document.getElementById('restartButton');
+        const finalScore = document.getElementById('finalScore');
+
+        // --- MUDANÇA: Criar 5 objetos de Imagem ---
+        const playerSvgImage = new Image();
+        const sharkSvgImage = new Image(); // Renomeado de obstacleSvgImage
+        const rockSvgImage = new Image();
+        const fishSvgImage = new Image();
+        const waveSvgImage = new Image();
+
+        // --- MUDANÇA: Carregar imagens SVG da pasta images ---
+
+        // --- MUDANÇA: Lógica para esperar 5 imagens carregarem ---
+        let imagesLoaded = 0;
+        const totalImages = 5; // <<< Aumentado para 5
+
+        function onImageLoad() {
+            imagesLoaded++;
+            if (imagesLoaded === totalImages) {
+                // Todas as imagens carregaram, habilitar o botão de início
+                startButton.disabled = false;
+                startButton.textContent = 'Começar a Surfar';
+            }
+        }
+
+        playerSvgImage.onload = onImageLoad;
+        sharkSvgImage.onload = onImageLoad;
+        rockSvgImage.onload = onImageLoad;
+        fishSvgImage.onload = onImageLoad;
+        waveSvgImage.onload = onImageLoad;
+
+        // Define o .src para começar a carregar as imagens
+        playerSvgImage.src = 'images/surfer.svg';
+        sharkSvgImage.src = 'images/shark.svg';
+        rockSvgImage.src = 'images/stone.svg';
+        fishSvgImage.src = 'images/fish.svg';
+        waveSvgImage.src = 'images/wave.svg';
+
+        // --- Configurações do Jogo ---
+        const PLAYER_SIZE = 50;
+        const PLAYER_X = 100; // <<< A CORREÇÃO ESTÁ AQUI
+        // Tamanhos dos obstáculos
+        const SHARK_SIZE = 50;
+        const ROCK_SIZE = 40;
+        const FISH_SIZE = 30;
+        
+        // Níveis de dificuldade baseados na pontuação
+        const SCORE_LEVEL_2 = 500; // Tubarões aparecem
+        // const SCORE_LEVEL_3 = 1000; // Tubarões-líder aparecem (Removido)
+        
+        let gameSpeed = 4;
+        let score = 0;
+        let gameRunning = false;
+        let animationFrameId;
+        
+        // --- Estado do Jogo ---
+        let player = {
+            y: canvas.height / 2,
+            vy: 0 // Velocidade vertical
+        };
+        let obstacles = [];
+        let keys = {};
+        let waveTime = 0; 
+
+        // --- Configurações da Onda ---
+        const wave = {
+            amplitude: 25,
+            frequency: 0.01,
+            baseY: canvas.height / 2, 
+            safeZoneHeight: 120 
+        };
+
+        // --- Entradas (Teclado) ---
+        window.addEventListener('keydown', (e) => { keys[e.key] = true; });
+        window.addEventListener('keyup', (e) => { keys[e.key] = false; });
+
+        // --- Controles de Botão ---
+        startButton.addEventListener('click', startGame);
+        restartButton.addEventListener('click', startGame);
+
+        // --- Funções Principais do Jogo ---
+
+        function startGame() {
+            player.vy = 0;
+            obstacles = [];
+            score = 0;
+            gameSpeed = 4;
+            waveTime = 0; 
+            
+            const initialWaveTop = getWaveTopY(PLAYER_X);
+            player.y = initialWaveTop + (wave.safeZoneHeight / 2);
+
+            gameRunning = true;
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            scoreDisplay.textContent = 'Pontos: 0';
+            
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+            gameLoop();
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            finalScore.textContent = score;
+            gameOverScreen.classList.remove('hidden');
+            cancelAnimationFrame(animationFrameId);
+        }
+
+        function gameLoop() {
+            if (!gameRunning) return;
+
+            ctx.fillStyle = 'rgba(0, 191, 255, 0.2)'; 
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            drawWave();
+            updateObstacles(); // <<< Lógica de spawn e desenho foi atualizada
+            updatePlayer();
+            drawPlayer(); 
+            checkCollisions(); // <<< Lógica de colisão foi atualizada
+
+            score++;
+            scoreDisplay.textContent = `Pontos: ${score}`;
+            
+            if (score % 500 === 0 && score > 0) { // Aumenta velocidade a cada 500 pontos
+                gameSpeed += 0.5;
+            }
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        // --- Funções de Desenho ---
+
+        function drawWave() {
+            // Desenha apenas a linha branca da onda (parte azul escura removida)
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            for (let x = 0; x < canvas.width; x++) {
+                let y = getWaveTopY(x);
+                ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            
+            waveTime += 0.03;
+        }
+
+        function getWaveTopY(x) {
+            return wave.baseY + Math.sin(x * wave.frequency + waveTime) * wave.amplitude;
+        }
+
+        function drawPlayer() {
+            // Desenha a onda colada ao surfista (com sobreposição)
+            const waveSize = PLAYER_SIZE * 3; // Onda bem grande (3x o tamanho do surfista)
+            const waveX = PLAYER_X - waveSize / 2;
+            // Posiciona a onda para que o surfista fique sobreposto/colado nela
+            const waveY = player.y - PLAYER_SIZE / 4; // Onda começa um pouco acima do centro do surfista
+            
+            ctx.drawImage(
+                waveSvgImage,
+                waveX,
+                waveY,
+                waveSize,
+                waveSize
+            );
+            
+            // Desenha o surfista por cima da onda
+            ctx.drawImage(
+                playerSvgImage, 
+                PLAYER_X - PLAYER_SIZE / 2, 
+                player.y - PLAYER_SIZE / 2, 
+                PLAYER_SIZE, 
+                PLAYER_SIZE
+            );
+        }
+
+        function updatePlayer() {
+            if (keys['ArrowUp'] || keys['w']) {
+                player.vy = -5;
+            } else if (keys['ArrowDown'] || keys['s']) {
+                player.vy = 5;
+            } else {
+                player.vy = 0; 
+            }
+            
+            player.y += player.vy;
+        }
+        
+        function updateObstacles() {
+            // --- MUDANÇA: Lógica de Spawn Progressivo ---
+            if (Math.random() < 0.02 && obstacles.length < 5) {
+                
+                // 1. Determina tipos disponíveis baseados na pontuação
+                let availableTypes = ['rock', 'fish'];
+                // Lógica de Nível 3 removida
+                if (score > SCORE_LEVEL_2) { // Nível 2
+                    availableTypes.push('shark');
+                }
+                
+                // 2. Escolhe um tipo aleatório
+                let randomType = availableTypes[Math.floor(Math.random() * availableTypes.length)];
+                
+                let waveTopAtSpawn = getWaveTopY(canvas.width);
+                let spawnY = Math.random() * wave.safeZoneHeight + waveTopAtSpawn;
+                let size;
+                
+                // 3. Define o tamanho baseado no tipo
+                if (randomType === 'rock') size = ROCK_SIZE;
+                else if (randomType === 'fish') size = FISH_SIZE;
+                else size = SHARK_SIZE; // 'shark' (única opção restante, já que shark_leader foi removido)
+                
+                // 4. Adiciona o obstáculo principal
+                obstacles.push({
+                    x: canvas.width + size,
+                    y: spawnY,
+                    type: randomType,
+                    size: size
+                });
+                
+                // 5. Lógica do peixe "acoplado" foi removida daqui
+            }
+
+            // --- MUDANÇA: Lógica de Desenho ---
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let obs = obstacles[i];
+                obs.x -= gameSpeed;
+                
+                let imageToDraw;
+                
+                // Escolhe a imagem correta para desenhar
+                if (obs.type === 'shark') { // Simplificado (removido || obs.type === 'shark_leader')
+                    imageToDraw = sharkSvgImage;
+                } else if (obs.type === 'rock') {
+                    imageToDraw = rockSvgImage;
+                } else if (obs.type === 'fish') {
+                    imageToDraw = fishSvgImage;
+                }
+
+                if (imageToDraw) {
+                    ctx.drawImage(
+                        imageToDraw, 
+                        obs.x - obs.size / 2, 
+                        obs.y - obs.size / 2, 
+                        obs.size, 
+                        obs.size
+                    );
+                }
+
+                // Remove se sair da tela
+                if (obs.x < -obs.size) {
+                    obstacles.splice(i, 1);
+                }
+            }
+        }
+        
+        // --- Lógica de Colisão ---
+        
+        function checkCollisions() {
+            // 1. Colisão com Limites da Tela
+            if (player.y - PLAYER_SIZE / 2 < 0 || player.y + PLAYER_SIZE / 2 > canvas.height) {
+                ctx.fillStyle = 'rgba(255, 0, 0, 0.5)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                gameOver();
+                return; 
+            }
+
+            // 2. Colisão com Obstáculos
+            // --- MUDANÇA: Usa o obs.size para colisão ---
+            for (let obs of obstacles) {
+                let dist_x = Math.abs(PLAYER_X - obs.x);
+                let dist_y = Math.abs(player.y - obs.y);
+
+                // Hitbox um pouco menor (80% do tamanho) para ser mais "justo"
+                let horizontalHit = dist_x < (PLAYER_SIZE * 0.4) + (obs.size * 0.4);
+                let verticalHit = dist_y < (PLAYER_SIZE * 0.4) + (obs.size * 0.4);
+
+                if (horizontalHit && verticalHit) { 
+                    ctx.fillStyle = 'rgba(255, 0, 0, 0.8)';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    gameOver();
+                    return;
+                }
+            }
+        }
+        
+    </script>
+
+</body>
+</html>
